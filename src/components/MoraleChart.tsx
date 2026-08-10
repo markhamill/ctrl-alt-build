@@ -5,6 +5,17 @@ interface DataPoint {
   score: number | null
 }
 
+function parseDateToTime(dateStr: string): number {
+  const [year, month, day] = dateStr.split('-').map(Number)
+  return Date.UTC(year, month - 1, day)
+}
+
+function formatDate(dateStr: string): string {
+  const [year, month, day] = dateStr.split('-').map(Number)
+  const date = new Date(Date.UTC(year, month - 1, day))
+  return date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })
+}
+
 function getSmoothPath(points: { x: number; y: number }[]): string {
   if (points.length === 0) return ''
   if (points.length === 1) return `M ${points[0].x} ${points[0].y}`
@@ -26,11 +37,6 @@ function getSmoothPath(points: { x: number; y: number }[]): string {
   return d
 }
 
-function formatDate(dateStr: string): string {
-  const date = new Date(dateStr)
-  return date.toLocaleDateString('en-GB', { month: 'short', day: 'numeric' })
-}
-
 export default function MoraleChart() {
   const rawHistory: DataPoint[] = moraleData.history || []
   const history = rawHistory.filter(
@@ -38,7 +44,7 @@ export default function MoraleChart() {
       typeof item.score === 'number' && item.score !== null && !isNaN(item.score)
   )
   
-  // Dimensions and paddings (ultra-compact squashed height without left legend)
+  // Dimensions and paddings
   const svgWidth = 700
   const svgHeight = 75
   const padLeft = 15
@@ -57,13 +63,20 @@ export default function MoraleChart() {
     return padTop + chartHeight - norm * chartHeight
   }
 
-  const mapX = (index: number) => {
-    if (history.length <= 1) return padLeft + chartWidth / 2
-    return padLeft + (index / (history.length - 1)) * chartWidth
+  // Date-proportional X mapping
+  const times = history.map(item => parseDateToTime(item.date))
+  const minTime = times.length > 0 ? Math.min(...times) : 0
+  const maxTime = times.length > 0 ? Math.max(...times) : 0
+  const timeRange = maxTime - minTime
+
+  const mapX = (dateStr: string) => {
+    if (timeRange <= 0) return padLeft + chartWidth / 2
+    const t = parseDateToTime(dateStr)
+    return padLeft + ((t - minTime) / timeRange) * chartWidth
   }
 
-  const points = history.map((item, idx) => ({
-    x: mapX(idx),
+  const points = history.map((item) => ({
+    x: mapX(item.date),
     y: mapY(item.score)
   }))
 
@@ -81,6 +94,22 @@ export default function MoraleChart() {
     { score: -1 },
     { score: -2 }
   ]
+
+  // Suppress overlapping date labels when points are close (e.g. 1 day apart)
+  const shouldShowLabel = (idx: number) => {
+    if (history.length <= 1) return true
+    if (idx === 0 || idx === history.length - 1) return true
+
+    const currentX = points[idx].x
+    const prevX = points[idx - 1].x
+    const nextX = points[idx + 1].x
+    const minGap = 32
+
+    if (currentX - prevX < minGap && nextX - currentX < minGap) {
+      return false
+    }
+    return true
+  }
 
   return (
     <div className="border border-gray-800/80 bg-brutal-panel p-4 mb-6 rounded-none">
@@ -151,14 +180,16 @@ export default function MoraleChart() {
                 stroke="#0a0a0a" 
                 strokeWidth="1.5" 
               />
-              <text 
-                x={pt.x} 
-                y={padTop + chartHeight + 14} 
-                textAnchor="middle" 
-                className="fill-gray-500 font-mono text-[9px]"
-              >
-                {formatDate(history[idx].date)}
-              </text>
+              {shouldShowLabel(idx) && (
+                <text 
+                  x={pt.x} 
+                  y={padTop + chartHeight + 14} 
+                  textAnchor="middle" 
+                  className="fill-gray-500 font-mono text-[9px]"
+                >
+                  {formatDate(history[idx].date)}
+                </text>
+              )}
             </g>
           ))}
         </svg>
